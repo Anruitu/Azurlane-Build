@@ -3,13 +3,13 @@ on:
   workflow_dispatch:
     inputs:
       server_name:
-        description: '区服名称-必须（必须是英文字母！例如 Bilibili，台服和外服请使用XAPK AzurLane JMBQ Build Work）'
+        description: '区服名称-必填，不分大小写：Bilibili / Xiaomi / vivo / 4399 / 360 / Lenovo / YYB / Jiuyou / UC / Huawei / Meizu（华为、魅族只填名字，下载链接留空）；台服和外服请使用 XAPK AzurLane JMBQ Build Work'
         required: true
         type: string
         default: ''
       download_url:
-        description: 'APK下载链接（只能填入直链，最好使用国外云盘的直链，例如Google云盘）'
-        required: true
+        description: 'APK下载链接-可留空（留空时按上面的区服名自动取当前最新包，华为/魅族也留空；填了就直接用这条直链）'
+        required: false
         type: string
         default: ''
 
@@ -40,11 +40,147 @@ jobs:
         run: |
           yes | sdkmanager --install "build-tools;35.0.0"
       
+      # 步骤4.5：没填直链时，自动从碧蓝官网接口取官服安装包地址
+      - name: Resolve APK link
+        id: resolve
+        if: ${{ github.event.inputs.download_url == '' }}
+        env:
+          SERVER_NAME: ${{ github.event.inputs.server_name }}
+        run: |
+          # 大小写都认：先统一转小写再匹配，产出名仍用原始 server_name
+          SERVER_LC=$(printf '%s' "${SERVER_NAME}" | tr 'A-Z' 'a-z')
+          case "${SERVER_LC}" in
+            xiaomi)
+              PKG="com.bilibili.blhx.mi"
+              PAGE=$(curl -sL --max-time 90 -A "Mozilla/5.0" "https://app.mi.com/details?id=${PKG}")
+              APPID=$(echo "$PAGE" | grep -o "download/[0-9]*" | head -1 | cut -d/ -f2)
+              if [ -z "$APPID" ]; then echo "小米商店里没找到 ${PKG}"; exit 1; fi
+              LINK=$(curl -sIL --max-time 90 -A "Mozilla/5.0" "https://app.mi.com/download/${APPID}" \
+                | grep -i "^location:" | tail -1 | tr -d "\r" | sed -E "s/^[Ll]ocation: *//")
+              echo "小米渠道服 ${PKG} -> appid ${APPID}"
+              ;;
+            vivo)
+              PKG="com.bilibili.blhx.vivo"
+              JSON=$(curl -s --max-time 90 -A "Mozilla/5.0 (Linux; Android 12)" \
+                "https://search.appstore.vivo.com.cn/port/packages/?key=%E7%A2%A7%E8%93%9D%E8%88%AA%E7%BA%BF&page_index=0")
+              LINK=$(printf '%s' "$JSON" | VIVO_PKG="${PKG}" python3 -c '
+          import sys, json, os
+          pkg = os.environ["VIVO_PKG"]
+          try:
+              d = json.load(sys.stdin)
+          except Exception:
+              sys.exit(0)
+          for it in d.get("value") or []:
+              if it.get("package_name") == pkg and it.get("download_url"):
+                  print(it["download_url"])
+                  break
+          ')
+              echo "vivo 渠道服 ${PKG} -> ${LINK}"
+              ;;
+            4399|4399cn)
+              PAGE_4399=$(curl -s --max-time 90 -A "Mozilla/5.0 (Linux; Android 12)" \
+                "https://a.4399.cn/mobile/107008.html")
+              LINK=$(printf '%s' "$PAGE_4399" | grep -oE 'http://sj\.img4399\.com/aes/[0-9a-f]{100,}' | head -1)
+              VER_4399=$(printf '%s' "$PAGE_4399" | grep -oE '"version":"[0-9.]+"' | head -1 | cut -d'"' -f4)
+              echo "4399 渠道服 -> 版本 ${VER_4399:-未知}"
+              ;;
+            360|360cn|qihoo)
+              PKG_360="com.bilibili.blhx.qihoo"
+              PAGE_360=$(curl -sL --max-time 90 -A "Mozilla/5.0 (Linux; Android 12)" \
+                "http://m.app.so.com/detail/index?pname=${PKG_360}&id=3804929")
+              LINK=$(printf '%s' "$PAGE_360" | grep -oE 'https://s\.shouji\.qihucdn\.com/[^"?]+com\.bilibili\.blhx\.qihoo[^"]*' | head -1)
+              VER_360=$(printf '%s' "$PAGE_360" | grep -oE '版本：[0-9][0-9.]*' | head -1 | sed 's/^版本：//')
+              echo "360 渠道服 ${PKG_360} -> 版本 ${VER_360:-未知}"
+              ;;
+            联想|lenovo|lenovomm|lx)
+              PKG_LX="com.bilibili.blhx.lenovo"
+              LX_JSON=$(curl -s --max-time 90 -A "Mozilla/5.0 (Linux; Android 12)" \
+                "https://www.lenovomm.com/api/search?kw=%E7%A2%A7%E8%93%9D%E8%88%AA%E7%BA%BF&si=0&cnt=20")
+              VER_LX=$(printf '%s' "$LX_JSON" | LX_PKG="${PKG_LX}" python3 -c '
+          import sys, json, os
+          pkg = os.environ["LX_PKG"]
+          try:
+              d = json.load(sys.stdin)
+          except Exception:
+              sys.exit(0)
+          for it in (d.get("result") or {}).get("docs") or []:
+              if it.get("apppack") == pkg:
+                  print(it.get("appversion") or "")
+                  break
+          ')
+              LINK=$(curl -s -o /dev/null -D - --max-time 90 \
+                -A "Mozilla/5.0 (Linux; Android 12)" \
+                "https://3g.lenovomm.com/w3g/yydownload/${PKG_LX}/17071" \
+                | grep -i "^location:" | tail -1 | tr -d "\r" | sed -E "s/^[Ll]ocation: *//")
+              echo "联想渠道服 ${PKG_LX} -> 版本 ${VER_LX:-未知}"
+              ;;
+            应用宝|yyb|tencent)
+              PKG_YYB="com.tencent.tmgp.bilibili.blhx"
+              PAGE_YYB=$(curl -s --max-time 90 -A "Mozilla/5.0 (Linux; Android 12)" \
+                "https://sj.qq.com/appdetail/${PKG_YYB}")
+              LINK=$(printf '%s' "$PAGE_YYB" | grep -oE "http://imtt[0-9]*\.dd\.qq\.com/[^\"]*com\.tencent\.tmgp\.bilibili\.blhx_[0-9]+\.apk" | head -1)
+              VER_YYB=$(printf '%s' "$PAGE_YYB" | grep -oE "AppInfo_version[^>]*>[^<]*<!-- -->[0-9][0-9.]*" | head -1 | sed "s/.*-->//")
+              LINK=${LINK/imtt2.dd.qq.com/imtt.dd.qq.com}
+              echo "应用宝 ${PKG_YYB} -> 版本 ${VER_YYB:-未知}"
+              ;;
+            jiuyou|uc)
+              PKG_UC="com.bilibili.blhx.uc"
+              PAGE_UC=$(curl -s --max-time 90 -A "Mozilla/5.0 (Linux; Android 12)" \
+                "https://a.9game.cn/bilanhangxian/")
+              DOWN_UC=$(printf '%s' "$PAGE_UC" | UC_PKG="${PKG_UC}" python3 -c '
+          import sys, os, re, html
+          pkg = os.environ["UC_PKG"]
+          raw = sys.stdin.read()
+          i = raw.find(chr(34) + "pkgName" + chr(34) + ":" + chr(34) + pkg + chr(34))
+          if i < 0:
+              sys.exit(0)
+          m = re.search(chr(34) + "downloadUrl" + chr(34) + r":" + chr(34) + "([^" + chr(34) + "]+)" + chr(34), raw[i:])
+          if not m:
+              sys.exit(0)
+          print(html.unescape(m.group(1)).replace("\\u002F", "/"))
+          ')
+              VER_UC=$(printf '%s' "$PAGE_UC" | UC_PKG="${PKG_UC}" python3 -c '
+          import sys, os, re
+          pkg = os.environ["UC_PKG"]
+          raw = sys.stdin.read()
+          i = raw.find(chr(34) + "pkgName" + chr(34) + ":" + chr(34) + pkg + chr(34))
+          if i < 0:
+              sys.exit(0)
+          m = re.search(chr(34) + "versionName" + chr(34) + r":" + chr(34) + "([0-9.]+)" + chr(34), raw[i:])
+          print(m.group(1) if m else "")
+          ')
+              # a.9game.cn 那次 302 的 downali 直链才是真包地址，且不带时效签名
+              LINK=$(curl -s -o /dev/null -D - --max-time 90 \
+                -A "Mozilla/5.0 (Linux; Android 12)" \
+                -e "https://a.9game.cn/bilanhangxian/" \
+                "${DOWN_UC}" | grep -i "^location:" | tail -1 | tr -d "\r" | sed -E "s/^[Ll]ocation: *//")
+              LINK=${LINK:-$DOWN_UC}
+              echo "九游渠道服 ${PKG_UC} -> 版本 ${VER_UC:-未知}"
+              ;;
+            huawei|meizu)
+              # 这两家由 merge_build.sh 自己去应用商店取包，这里不解析直链
+              echo "${SERVER_NAME} 由构建脚本直接取包，跳过直链解析"
+              ;;
+            *)
+              LINK=$(curl -s "https://line1-h5-pc-api.biligame.com/game/download/get_pkg_link?t=$(date +%s000)&game_base_id=97" \
+                | python3 -c "import sys,json;print(json.load(sys.stdin)['data']['android_download_link'])")
+              ;;
+          esac
+          if [ "${SERVER_LC}" = "huawei" ] || [ "${SERVER_LC}" = "meizu" ]; then
+            echo "无需直链，交给构建脚本处理"
+          else
+            echo "resolved: $LINK"
+            if [ -z "$LINK" ]; then echo "取直链失败"; exit 1; fi
+            echo "url=$LINK" >> "$GITHUB_OUTPUT"
+          fi
+
       # 步骤5：执行构建流程
       - name: Build APK
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           chmod +x merge_build.sh
-          ./merge_build.sh "${{ github.event.inputs.server_name }}" "${{ github.event.inputs.download_url }}"
+          ./merge_build.sh "${{ github.event.inputs.server_name }}" "${{ github.event.inputs.download_url != '' && github.event.inputs.download_url || steps.resolve.outputs.url }}"
 
       # 步骤6: 动态拼接 Release 简介
       - name: Generate Release Notes
@@ -57,8 +193,9 @@ jobs:
       - name: Release and Upload Assets
         uses: ncipollo/release-action@v1
         with:
-          tag: "${{ env.JMBQ_VERSION }}-APK"
-          name: "AzurLane JMBQ ${{ env.JMBQ_VERSION }} Build APK"
-          artifacts: "${{ github.event.inputs.server_name }}-V.${{ env.VERSION }}.7z.*"
+          tag: "${{ env.JMBQ_VERSION }}-${{ github.event.inputs.server_name }}-APK"
+          name: "JMBQ ${{ env.JMBQ_VERSION }} Build APK (${{ github.event.inputs.server_name }})"
+          artifacts: "${{ github.event.inputs.server_name }}-V.${{ env.VERSION }}.7z,${{ github.event.inputs.server_name }}-V.${{ env.VERSION }}.7z.*"
           allowUpdates: true
+          removeArtifacts: true
           bodyFile: "current_release.md"
