@@ -413,41 +413,28 @@ DOWNLOAD_APK() {
         fi
 
         if [ ${SEG_DONE} -eq 0 ]; then
-        # 整包动辄 1.9G，CDN 常在中途断流（rc=18 少几 MB），所以断点续传重试。
-        # 应用宝有两套 dd.qq.com CDN 域名，runner 出境时未必都通（rc=28 全是 HTTP=000），
-        # 两个域名轮着试，谁通走谁。
+        # 整包动辄 1.9G，CDN 常在中途断流（rc=18 少几 MB），所以断点续传重试
         local DL_RC=0
         local DL_OK=0
         local DL_TRY
-        local -a DL_URLS=("${APK_URL}")
-        if echo "${APK_URL}" | grep -q "//imtt2\.dd\.qq\.com/"; then
-            DL_URLS+=("$(printf '%s' "${APK_URL}" | sed 's#//imtt2\.dd\.qq\.com/#//imtt.dd.qq.com/#')")
-        elif echo "${APK_URL}" | grep -q "//imtt\.dd\.qq\.com/"; then
-            DL_URLS+=("$(printf '%s' "${APK_URL}" | sed 's#//imtt\.dd\.qq\.com/#//imtt2.dd.qq.com/#')")
-        fi
-        if [ ${#DL_URLS[@]} -gt 1 ]; then
-            echo "检测到应用宝 CDN，备用地址：${DL_URLS[1]}"
-        fi
-        for DL_TRY in 1 2 3 4 5 6 7 8; do
-            local DL_URL=${DL_URLS[$(( (DL_TRY - 1) % ${#DL_URLS[@]} ))]}
-            echo "第 ${DL_TRY} 轮下载：${DL_URL}"
-            curl -L -C - --retry 2 --retry-all-errors --retry-delay 5 \
-                --connect-timeout 60 --speed-limit 10240 --speed-time 120 \
+        for DL_TRY in 1 2 3 4 5 6; do
+            curl -L -C - --retry 3 --retry-all-errors --retry-delay 3 \
+                --connect-timeout 30 --speed-limit 10240 --speed-time 90 \
                 -A "${DL_UA}" \
                 "${DL_REF[@]}" \
                 -w "\nHTTP=%{http_code} SIZE=%{size_download} FINAL=%{url_effective}\n" \
-                -o "${DOWNLOAD_DIR}/${APK_FILENAME}" "${DL_URL}"
+                -o "${DOWNLOAD_DIR}/${APK_FILENAME}" "${APK_URL}"
             DL_RC=$?
             local DL_NOW=$(stat -c%s "${DOWNLOAD_DIR}/${APK_FILENAME}" 2>/dev/null || echo 0)
             if [ ${DL_RC} -eq 0 ]; then
                 DL_OK=1
                 break
             fi
-            echo "第 ${DL_TRY} 轮下载中断 rc=${DL_RC}，已落盘 ${DL_NOW} 字节，8 秒后续传"
-            sleep 8
+            echo "第 ${DL_TRY} 轮下载中断 rc=${DL_RC}，已落盘 ${DL_NOW} 字节，5 秒后续传"
+            sleep 5
         done
         if [ ${DL_OK} -ne 1 ]; then
-            echo "APK下载失败 rc=${DL_RC}（续传 8 轮仍未完成）"
+            echo "APK下载失败 rc=${DL_RC}（续传 6 轮仍未完成）"
             exit 1
         fi
         fi

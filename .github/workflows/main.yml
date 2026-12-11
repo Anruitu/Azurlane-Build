@@ -118,11 +118,9 @@ jobs:
               PKG_YYB="com.tencent.tmgp.bilibili.blhx"
               PAGE_YYB=$(curl -s --max-time 90 -A "Mozilla/5.0 (Linux; Android 12)" \
                 "https://sj.qq.com/appdetail/${PKG_YYB}")
-              LINK=$(printf '%s' "$PAGE_YYB" | grep -oE "https?://imtt[0-9]*\.dd\.qq\.com/[^\"]*com\.tencent\.tmgp\.bilibili\.blhx_[0-9]+\.apk" | head -1)
+              LINK=$(printf '%s' "$PAGE_YYB" | grep -oE "http://imtt[0-9]*\.dd\.qq\.com/[^\"]*com\.tencent\.tmgp\.bilibili\.blhx_[0-9]+\.apk" | head -1)
               VER_YYB=$(printf '%s' "$PAGE_YYB" | grep -oE "AppInfo_version[^>]*>[^<]*<!-- -->[0-9][0-9.]*" | head -1 | sed "s/.*-->//")
-              # runner 出境时走 http 的 imtt 常常卡在握手前（rc=28 / HTTP=000），
-              # 页面给的是 imtt2、它 302 过去本来就是 https，所以只升协议，不再硬换成 imtt
-              LINK=$(printf '%s' "$LINK" | sed -E "s#^http://#https://#")
+              LINK=${LINK/imtt2.dd.qq.com/imtt.dd.qq.com}
               echo "应用宝 ${PKG_YYB} -> 版本 ${VER_YYB:-未知}"
               ;;
             jiuyou|uc)
