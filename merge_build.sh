@@ -605,13 +605,18 @@ INJECT_MT_PROVIDER() {
         return 1
     fi
     
-    if [ -d "${TARGET_DIR}/smali_classes2" ]; then
-        cp -r "MTDataFilesProvider/bin" "${TARGET_DIR}/smali_classes2/"
-        echo "Smali 文件成功拷贝至 smali_classes2 (规避 64K 限制)"
-    else 
-        cp -r "MTDataFilesProvider/bin" "${TARGET_DIR}/smali_classes3/"
-        echo "Smali 文件成功拷贝至 smali_classes3 (规避 64K 限制)"
-    fi
+    # 统一放进「现有最大 smali_classes 编号 + 1」的新目录：
+    # 原 dex（classes2 等）可能已经贴着 64K 方法引用上限，塞进去会让回编报
+    # "Unsigned short value out of range"（EN 包就是这样挂的），新目录是空的，安全。
+    local MAX_CLASS_NUM=$(find "${TARGET_DIR}" -maxdepth 1 -type d -name "smali_classes*" 2>/dev/null | sed 's/.*smali_classes//' | sort -n | tail -1)
+    MAX_CLASS_NUM=${MAX_CLASS_NUM:-1}
+    local NEW_SMALI_DIR="smali_classes$((MAX_CLASS_NUM + 1))"
+    mkdir -p "${TARGET_DIR}/${NEW_SMALI_DIR}"
+    cp -r "MTDataFilesProvider/bin" "${TARGET_DIR}/${NEW_SMALI_DIR}/" || {
+        echo "错误: MT 文件提供器拷贝失败！"
+        return 1
+    }
+    echo "Smali 文件成功拷贝至 ${NEW_SMALI_DIR} (避开 64K 上限)"
     
     # 3. 修改 AndroidManifest.xml
     if grep -q "MTDataFilesProvider" "${MANIFEST_FILE}"; then
