@@ -158,34 +158,18 @@ DOWNLOAD_MOD_MENU() {
     local FILENAME="MOD_MENU.rar"
 
     echo "正在下载MOD补丁..."
-    # api.github.com 对未认证请求只给 60 次/小时，runner 是共享 IP，很容易被打回来；
-    # 打回来时返回的是 {"message": ...}，里面没有 assets，jq 就报 Cannot iterate over null。
-    # 这里带上 token，并把 HTTP 状态码打出来，别让人对着 null 猜。
-    local API_AUTH=()
-    if [ -n "${GITHUB_TOKEN:-}" ]; then
-        API_AUTH=(-H "Authorization: Bearer ${GITHUB_TOKEN}")
-    fi
-    local API_FILE="/tmp/jmbq_release.json"
-    local HTTP_CODE=$(curl -s --max-time 60 ${API_AUTH[@]+"${API_AUTH[@]}"} \
-        -o "${API_FILE}" -w "%{http_code}" \
-        "https://api.github.com/repos/${OWNER}/${REPO}/releases/latest")
-    local API_RESPONSE=$(cat "${API_FILE}" 2>/dev/null)
-    if [ "${HTTP_CODE}" != "200" ]; then
-        echo "拉取 MOD 发布信息失败（HTTP ${HTTP_CODE}）：$(printf '%s' "${API_RESPONSE}" | head -c 300)"
-        exit 1
-    fi
-    local JMBQ_VERSION=$(printf '%s' "${API_RESPONSE}" | jq -r '.tag_name // "unknown"')
-    echo "MOD 补丁版本：${JMBQ_VERSION}"
+    local API_RESPONSE=$(curl -s "https://api.github.com/repos/${OWNER}/${REPO}/releases/latest")
+    local JMBQ_VERSION=$(echo "${API_RESPONSE}" | jq -r '.tag_name')
 
     # 修改：查找name中含有.rar的文件，而不是直接使用第一个assets
-    local DOWNLOAD_LINK=$(printf '%s' "${API_RESPONSE}" | jq -r '.assets[]? | select(.name | contains(".rar")) | .browser_download_url' | head -n 1)
+    local DOWNLOAD_LINK=$(echo "${API_RESPONSE}" | jq -r '.assets[] | select(.name | contains(".rar")) | .browser_download_url' | head -n 1)
 
     if [ -z "${DOWNLOAD_LINK}" ] || [ "${DOWNLOAD_LINK}" == "null" ]; then
         # 修改：查找name中含有.zip的文件，避免后缀不一致导致的无法获取链接
-        FILENAME="MOD_MENU.zip"
-        DOWNLOAD_LINK=$(printf '%s' "${API_RESPONSE}" | jq -r '.assets[]? | select(.name | contains(".zip")) | .browser_download_url' | head -n 1)
+        local FILENAME="MOD_MENU.zip"
+        local DOWNLOAD_LINK=$(echo "${API_RESPONSE}" | jq -r '.assets[] | select(.name | contains(".zip")) | .browser_download_url' | head -n 1)
         if [ -z "${DOWNLOAD_LINK}" ] || [ "${DOWNLOAD_LINK}" == "null" ]; then
-            echo "无法获取MOD Patch文件下载链接（版本 ${JMBQ_VERSION}）"
+            echo "无法获取MOD Patch文件下载链接"
             exit 1
         fi
     fi
